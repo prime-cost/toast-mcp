@@ -29,6 +29,8 @@ interface ToastServerConfig {
   environment?: 'production' | 'sandbox';
   /** Reuse an existing ToastClient (shares the cached auth token across server instances). */
   client?: ToastClient;
+  /** Reuse another instance's registered tools (HTTP mode builds one server per request). */
+  shareToolsFrom?: ToastMCPServer;
 }
 
 /**
@@ -87,9 +89,14 @@ export class ToastMCPServer {
     });
 
     // Register all tools from all modules
-    this.tools = new Map();
-    this.registerAllTools();
-    this.registerLocationTools();
+    if (config.shareToolsFrom) {
+      this.tools = config.shareToolsFrom.tools;
+      this.locations = config.shareToolsFrom.locations;
+    } else {
+      this.tools = new Map();
+      this.registerAllTools();
+      this.registerLocationTools();
+    }
 
     // Set up request handlers
     this.setupHandlers();
@@ -98,11 +105,6 @@ export class ToastMCPServer {
     this.server.onerror = (error) => {
       console.error('[MCP Error]', error);
     };
-
-    process.on('SIGINT', async () => {
-      await this.server.close();
-      process.exit(0);
-    });
   }
 
   private registerAllTools() {

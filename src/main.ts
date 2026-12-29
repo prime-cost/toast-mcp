@@ -62,6 +62,13 @@ async function main() {
         environment: config.environment,
       });
 
+      // Registered once per process. In the constructor it kept every HTTP request's server alive
+      // until the process ran out of memory.
+      process.on('SIGINT', async () => {
+        await server.close();
+        process.exit(0);
+      });
+
       await server.run();
     } else if (config.mode === 'http') {
       // HTTP mode - remote MCP server (streamable HTTP transport, stateless)
@@ -85,12 +92,13 @@ async function main() {
       }
 
       // One shared Toast client so the API auth token is fetched once, not per request.
-      const sharedClient = new ToastMCPServer({
+      const shared = new ToastMCPServer({
         clientId: config.clientId!,
         clientSecret: config.clientSecret!,
         restaurantGuid: config.restaurantGuid,
         environment: config.environment,
-      }).getClient();
+      });
+      const sharedClient = shared.getClient();
 
       const handleMcp = async (req: any, res: any) => {
         try {
@@ -101,6 +109,7 @@ async function main() {
             restaurantGuid: config.restaurantGuid,
             environment: config.environment,
             client: sharedClient,
+            shareToolsFrom: shared,
           });
           const transport = new StreamableHTTPServerTransport({
             sessionIdGenerator: undefined,
@@ -150,10 +159,18 @@ async function main() {
       });
 
       const port = config.port || 3000;
-      app.listen(port, () => {
+      const listener = app.listen(port, () => {
         console.error(`[Toast MCP] Remote MCP server listening on port ${port}`);
         console.error(`[Toast MCP] Endpoint: /<secret>/mcp or /mcp with Authorization: Bearer <secret>`);
       });
+      // A deploy or restart sends SIGTERM: finish what's in flight, then exit cleanly.
+      for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+        process.on(signal, () => {
+          listener.close(() => process.exit(0));
+          listener.closeIdleConnections();
+          setTimeout(() => process.exit(0), 8000).unref();
+        });
+      }
     }
   } catch (error) {
     console.error('[Toast MCP] Fatal error:', error);
